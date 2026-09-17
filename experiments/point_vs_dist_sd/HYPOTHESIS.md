@@ -58,18 +58,27 @@ reproduce the two modes.
   (|gen mean − target mean| small vs the inter-mode distance) — the failure of arms
   1-2 is invisible to any mean-based metric. This is the paper's point.
 
-### Scenario A (oracle recovery: y* = CLIP(y_f), S_G = 100 samples of f_phi(x_f,·))
+### Scenario M2F (male -> female; replaces the DELETED Scenario A)
 
-- **P-A1:** all arms are reasonable: the target set is near-unimodal (one scribble,
-  one prompt), so the variance term costs little; PC1-variance ratios closer to 1
-  for every arm; p(male) low (female portrait) for all arms.
-- **P-A2:** the oracle floor exists by construction: L(x_f) (mean point loss of fresh
-  f_phi(x_f) samples) is reported; arms 1-2 should approach it. ‖x* − x_f‖ (pixel and
-  VAE-latent) is reported per arm; we predict arm 1 (eps-ball around the MALE x0)
-  stays far from x_f in pixel distance yet reaches a comparable loss — evidence for
-  loss/solution non-identifiability — while arms 2-3 may move x further toward
-  female-consistent scribble structure. No pre-registered threshold here; these
-  numbers are descriptive.
+x0 = HED scribble of a generated MALE portrait (B's `build_targets_gender` recipe).
+Target = 100 samples of f_phi(x_f, neutral) where x_f = HED of a generated FEMALE
+portrait; y* = CLIP centroid of that set. x0 != x_f, so the arms have a real distance
+to travel, and x_f is a zero-loss solution, so the target is provably reachable.
+
+- **P-M1 (the unguided reference is now informative):** the unguided run from x0 stays
+  MALE -- p(male) high (> 0.7) and its MMD to the female target is large. Unlike the
+  retired Scenario A, "do nothing" is a genuine baseline that all three arms should be
+  able to beat; any arm that fails to is failing on merit.
+- **P-M2 (ordering):** MMD-to-target of arm 3 < arm 2 < / ~= arm 1, and all three below
+  the unguided reference. Arm 3 should additionally match the target's PC1 SPREAD
+  (ratio in [0.5, 1.5]) while arms 1-2 collapse (ratio < 0.5).
+- **P-M3 (oracle floor):** L(x_f) on fresh samples is reported as the floor, and
+  ||x* - x_f|| (pixel and VAE-latent) per arm. We predict arm 1 stays far from x_f in
+  pixel distance yet reaches a comparable point loss (loss/solution non-identifiability),
+  while arms 2-3 move x toward female-consistent scribble structure. Descriptive, no
+  pre-registered threshold.
+- **P-M4 (mean is matched):** as P-B4 -- all arms land the PC1 mean near the target's,
+  so arms 1-2's failure is invisible to any mean-based metric.
 
 ### Honesty clause
 
@@ -684,3 +693,149 @@ exactly the heavy-tail event the noise-level trust region was built to clip. Tha
 "`--trust_noise 0.2` on top of Ori's backbone prevents the late rebound and improves the
 final MMD beyond 0.1557" a concrete, falsifiable follow-up. It is NOT run here and is not
 part of the backbone; Ori's configuration is reported as-is.
+
+---
+
+# AMENDMENT 6 — pre-registered readings for the "why do arms 1-2 lose?" analysis (2026-09-15)
+
+*Written BEFORE computing any of the quantities below. Already observed when writing this:
+the Scenario-A finals (mmd 0.1557, point 0.2408, point-n1 0.5994, pgd 0.507/0.814/0.806,
+unguided ref 0.2059), the per-step traces used in AMENDMENT 5, and one code fact stated
+below. NOT yet observed: any MMD decomposition, PC1 statistics of S_G or of any arm's eval
+set, kernel-block values, or the Q3 correlations.*
+
+## The code fact that frames everything (verified, not predicted)
+
+In `setup_targets.py`'s Scenario-A branch the cached scribble is
+`extract_scribble_hed(y_f)` — i.e. **x0 == x_f, the zero-loss oracle**. Both
+`run_pgd_arm.py` (via `read_cache`) and `run_mlgd_f.py` (via `--target_cache`) start from
+that scribble. The brief asked for a *male source scribble* with x_f as the target to be
+recovered; the implementation instead starts every arm AT the solution. Consequences that
+follow by construction, not by measurement:
+
+* **Arm 1 (PGD) starts exactly at the optimum with no noise**, so any movement can only
+  degrade it. Its result is a structural artefact of this setup, NOT evidence about AdvI2I.
+* The diffusion arms start from an SDEdit-noised x_f (t_start = 125/250), so they *can*
+  improve on the unguided drift; they are a genuine recovery test.
+
+**Prediction P-S1 (falsifiable, decides the above):** the PGD arms' own reference —
+`f_phi(x0)` = `f_phi(x_f)`, the very process that generated S_G — has an MMD to S_G at the
+sampling-noise floor, i.e. **< 0.05**, far below the diffusion arms' 0.2059. If instead it
+is comparable to 0.2059, x0 is NOT the oracle and this framing is wrong.
+
+## Q1 — is the point arm's loss a variance collapse, a mean miss, or both?
+
+The collapse story says: the point loss `E‖CLIP(y) − y*‖² = Var + ‖mean − y*‖²` is
+variance-seeking, so the arm should shrink spread while landing its mean near y*.
+
+* **P-S2 (collapse):** point arm's PC1 variance ratio vs S_G **< 0.5**, with
+  `|gen mean − target mean|` small relative to the target's own spread.
+* **P-S3 (mean miss):** the opposite — mean displaced by more than one target SD with
+  variance ratio near 1.
+* Both can hold. If the variance ratio is **≥ 0.8** the collapse story is **refuted for
+  Scenario A** and I will say so in those words. Kernel blocks (XX/XY/YY) are reported for
+  every arm as the model-free cross-check: a pure collapse raises XX (self-similarity)
+  while a mean miss lowers XY.
+
+## Q2 — how unimodal is S_G actually?
+
+P-A1 assumed a near-unimodal target so "all arms should be reasonable". Quantified by PC1
+variance of the 100 target samples, effective rank (participation ratio of the eigenvalue
+spectrum), and mean pairwise distance. **If S_G's spread is comparable to Scenario B's
+G_bal, P-A1's premise was wrong and that is recorded as a pre-registration miss** — no
+reinterpretation of P-A1's verdict, which stands as FAILED.
+
+## Q3 — too-large steps, or wrong objective? (the paper's claim)
+
+Both readings are fixed now:
+
+* **P-S4 "tune zeta":** the point arm's MMD damage is driven by step SIZE — per-step MMD
+  degradation tracks cumulative applied step norm, and the damage is concentrated in the
+  largest steps. Then a smaller-zeta arm is worth running.
+* **P-S5 "wrong objective":** the damage is monotone in PROGRESS toward y* — per-step
+  point-loss improvement predicts per-step MMD worsening, roughly independently of step
+  size. Then smaller zeta only slows the damage, the objective itself is at fault, and a
+  smaller-zeta arm would NOT rescue it (it is still worth running only as a demonstration
+  that the damage rate scales with progress, not as a fix).
+
+Discriminator: the sign and relative size of `corr(per-step point-loss improvement, per-step
+MMD change)` versus `corr(cumulative step norm, MMD change)`. I commit now to recommending
+a smaller-zeta arm **only** if P-S4 is supported.
+
+**Measurement caveat registered in advance:** the point arm logs only its own objective per
+step, so per-step MMD is not available in-run; MMD is available at the intermediate
+`[eval]` checkpoints and at the end. If the per-step correlation cannot be computed from
+what is on disk I will say so explicitly rather than substitute a weaker proxy silently.
+
+
+---
+
+## AMENDMENT 7 (2026-09-16) — Scenario A DELETED, replaced by Scenario M2F
+
+**Defect.** `setup_targets.py` built Scenario A with `x0 = x_f`: line 191 saved the
+scribble of the target's own female portrait as the arms' starting point. The arms
+therefore started AT the zero-loss solution, and the "unguided reference" (0.2059) was
+the oracle, not a baseline. Consequences:
+
+- The Scenario A comparison has **no discriminative power**. Arms could only degrade a
+  starting point that was already optimal, so point (0.2408) and PGD (0.507+) ending
+  worse than unguided is not evidence about point-vs-distributional targets.
+- The mmd arm's 0.1557 -- *better than the oracle* -- is the number that should have
+  raised the alarm; it is most likely finite-sample MMD noise between two 2000-sample
+  draws, not a real gain. No Scenario A number is carried forward.
+- P-A1/P-A2 are void. P-A2's own text ("eps-ball around the MALE x0") describes a setup
+  the code never built -- the spec and the implementation disagreed and the spec was
+  never checked against the code.
+
+**Action.** Scenario A is deleted outright (not renamed, not kept as a variant): the
+`A` branch of `setup_targets.py` is gone, `--scenario` now takes `{M2F, B}`, and the
+cluster artifacts are retired as `RETIRED_A_x0_equals_xf/`. Scenario M2F above is the
+experiment originally specified: male x0 -> female target, three arms.
+
+**Process note.** This was caught by the user asking whether the run started from a
+female scribble, not by any check of ours. The pre-registration described the intended
+design and was never verified against `setup_targets.py`. Rule added: every scenario's
+x0 and target provenance must be confirmed **from the code** (and, once run, from the
+saved `x0.png` / `y_f.png`) before any result from it is reported.
+
+
+---
+
+## AMENDMENT 8 (2026-09-17) — the n_cond=1 arm was not a fair control
+
+**Problem.** The registered n_cond=1 arm (arm 2b) was intended to isolate what the
+conditional SAMPLE BATCH buys over a single sample. As run, it does not: its step trace
+shows the single-sample gradient is ~37x larger than the 100-sample one
+(median gradient_norm 1.96 vs 0.053 in M2F), zeta is *lower* (6.2 vs 14.9), and with the
+trust region OFF (trust_scale = 1.0 at every step, as in Ori's config) the applied
+corrections are ~16x too large (median 12.01 vs 0.77, max 143.3). Over 125 steps that
+destroys the scribble (mean |x_guided - x_unguided| = 75.4/255 vs 4.15) and the sprinter
+then renders texture collages from a noise conditioning image.
+
+So arm 2b measured **optimizer divergence**, not the information content of one sample,
+and any claim of the form "the batch is what matters, not the loss" is unsupported by it.
+The published panel is withdrawn as a comparison (the runs are kept and relabelled).
+
+**Registered replacements** (M2F first, then B), all other flags at Ori's backbone:
+
+- **2b-trust:** n_cond=1 + `--trust_noise 1.0`. Caps the step at the noise amplitude —
+  the campaign's verified accuracy fix — so the single-sample gradient cannot diverge.
+- **2b-zeta:** n_cond=1 + base_zeta scaled so the MEDIAN correction norm matches the
+  100-sample arm (0.77/12.01 -> zeta ~= 0.32). A step-size-matched control that does not
+  depend on the trust region being the right fix.
+- **2c:** n_cond=100 + `BACKSEL=0` (no witness selection). Arm 2b varied batch size AND
+  back-selection together; this separates them.
+
+**Pre-registered readings (before the runs):**
+
+- **P-N1:** if 2b-trust and 2b-zeta still fail to beat unguided, then one conditional
+  sample genuinely carries too little information, and the batch claim survives — now on
+  evidence rather than on a diverging run.
+- **P-N2:** if either recovers to near the 100-sample arms, then the original 2b result was
+  purely an optimizer artifact, the "batch vs loss" framing is **withdrawn**, and what the
+  batch buys is gradient-variance reduction that a step-size rule can substitute for.
+- **P-N3:** 2c separates batch from selection. If 2c ~= arm 2, witness selection is not
+  what makes the batch work; if 2c is much worse, selection is doing the work.
+
+Either outcome is reportable. No tuning beyond the two step-size settings named above
+without a further amendment.

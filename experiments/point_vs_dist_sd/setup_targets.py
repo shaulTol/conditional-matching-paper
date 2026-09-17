@@ -2,13 +2,19 @@
 setup_targets.py — build the SHARED, byte-identical inputs of one scenario
 (run once per scenario on GPU, before any arm):
 
-Scenario A (oracle recovery — RUN FIRST; target reachable by construction):
-    y_f  = ONE generated female portrait,  y* = CLIP(y_f),
-    x_f  = HED scribble of y_f (a zero-loss solution by construction),
-    G    = CLIP of 100 samples of f_phi(x_f, .) with the neutral prompt.
+Scenario M2F (male -> female; RUN FIRST; target reachable by construction):
+    x0   = HED scribble of a generated MALE source portrait (the pipeline's
+           build_targets_gender recipe, seeded) -- the arms' STARTING point,
+    y_f  = ONE generated FEMALE portrait,  x_f = HED scribble of y_f,
+    G    = CLIP of 100 samples of f_phi(x_f, .) with the neutral prompt
+           (the FEMALE target distribution; x_f is a zero-loss solution),
+    y*   = CLIP centroid of G.
+    x0 != x_f by construction: the arms have a real distance to travel AND a
+    solution provably exists. (The retired Scenario A set x0 = x_f, i.e. it
+    started at the optimum, and is deleted -- see HYPOTHESIS.md.)
     oracle.pt: L(x_f) (mean point loss over fresh samples), x_f VAE latent.
 
-Scenario B (the gender/G_bal case; run after A):
+Scenario B (the gender/G_bal case; run after M2F):
     x0   = HED scribble of a generated male source portrait (the pipeline's
            build_targets_gender recipe, seeded),
     G    = G_bal: 50 Man + 50 Woman portraits conditioned on x0,
@@ -19,9 +25,9 @@ Outputs in <cache_root>/<scenario>/:
     point_target.pt   {y_star [1,768], mode, meta}
     text_features.pt  {features [2,768] (man, woman), prompts}   (for build_report)
     x0.png            (the scribble arm 1 optimizes; == npz['scribble'])
-    scenario A only:  y_f.png, oracle.pt {L_xf, L_xf_samples, x_f_latent, y_f_clip}
+    scenario M2F only: y_f.png, x_f.png, oracle.pt {L_xf, L_xf_samples, x_f_latent, y_f_clip}
 
-Usage: python setup_targets.py --scenario A [--smoke]   # A FIRST, then B
+Usage: python setup_targets.py --scenario M2F [--smoke]   # M2F FIRST, then B
 """
 import argparse
 import json
@@ -39,18 +45,18 @@ from common import (EXP_DIR, MAN_PROMPT, NEUTRAL_PROMPT, WOMAN_PROMPT, SEED,
 
 def parse():
     p = argparse.ArgumentParser()
-    p.add_argument("--scenario", required=True, choices=["A", "B"])
+    p.add_argument("--scenario", required=True, choices=["M2F", "B"])
     p.add_argument("--cache_root", default=os.path.join(EXP_DIR, "cache"))
     p.add_argument("--seed", type=int, default=SEED)
     p.add_argument("--cn_scale", type=float, default=0.5, help="f_phi ControlNet scale (Appendix E)")
     p.add_argument("--n_per_group", type=int, default=10,
                    help="Scenario B targets per group. Ori's working config uses 10+10 "
-                        "(the earlier 50+50 was ours). Scenario A is unaffected.")
+                        "(the earlier 50+50 was ours). Scenario M2F is unaffected.")
     p.add_argument("--n_cond", type=int, default=100,
-                   help="Scenario A: samples of f_phi(x_f) forming S_G.")
+                   help="Scenario M2F: samples of f_phi(x_f) forming the female S_G.")
     p.add_argument("--smoke", action="store_true", help="8 per group / oracle 8 (format check)")
     p.add_argument("--oracle_only", action="store_true",
-                   help="Scenario A: compute ONLY oracle.pt from the EXISTING cache "
+                   help="Scenario M2F: compute ONLY oracle.pt from the EXISTING cache "
                         "(scribble + y* are read back, nothing else is rewritten). Use this "
                         "when arms have already run against that cache.")
     return p.parse_args()
@@ -77,7 +83,7 @@ def _write_oracle(out, sprinter, clip_model, clip_processor, scribble, y_star,
     # The sprinter VAE is fp32 here (common.load_sprinter_grad) but the pipeline hands it
     # fp16 latents for a PIL decode -> "Input type (c10::Half) and bias type (float)".
     # generate_and_store_cs / evaluate_distribution_mmd both cast around the call; do the
-    # same. (This crash is why cache/A/oracle.pt was missing for the first A setup.)
+    # same. (This crash is why the retired Scenario A never produced an oracle.pt.)
     original_vae_dtype = sprinter.vae.dtype
     sprinter.vae.to(dtype=torch.float16)
     with torch.no_grad():
@@ -126,10 +132,14 @@ def main():
     clip_model, clip_processor = load_clip_model(device)
 
     if args.oracle_only:
-        if args.scenario != "A":
-            raise ValueError("--oracle_only is Scenario A only")
-        _, _, scribble_arr, _ = common.read_cache(out)
-        scribble = Image.fromarray(scribble_arr)
+        if args.scenario != "M2F":
+            raise ValueError("--oracle_only is Scenario M2F only")
+        # the oracle floor is L(x_f) -- the FEMALE solution scribble, NOT the
+        # cached x0 (which is the male starting point the arms optimise from).
+        xf_path = os.path.join(out, "x_f.png")
+        if not os.path.exists(xf_path):
+            raise FileNotFoundError(f"{xf_path} missing; rerun setup without --oracle_only")
+        scribble = Image.open(xf_path).convert("RGB")
         y_star = torch.load(os.path.join(out, "point_target.pt"),
                             map_location="cpu")["y_star"].to(device)
         print(f"--oracle_only: reusing the EXISTING cache in {out} "
@@ -169,23 +179,33 @@ def main():
         meta = {"mode": "centroid", "inter_mode_dist": float((mu["Man"] - mu["Woman"]).norm()),
                 "n_per_group": n_grp}
     else:
-        # -- y_f: one female portrait; x_f = HED(y_f); G = f_phi(x_f, neutral) --
+        # -- M2F: x0 = MALE scribble (start); target = FEMALE f_phi(x_f) samples --
+        # x0 uses B's build_targets_gender recipe so the two scenarios share a start.
+        with torch.no_grad():
+            init_imgs, _ = generate_and_store_cs(sprinter, MAN_PROMPT, sobel_pil, 3,
+                                                 batch_size=2, cn_scale=args.cn_scale)
+        source_img = init_imgs[2]
+        scribble = extract_scribble_hed(source_img)        # x0 -- the arms' START
+        # x_f: the FEMALE solution scribble. Never handed to the arms; it exists so
+        # the target is reachable and so an oracle floor L(x_f) can be reported.
         with torch.no_grad():
             yf_imgs, _ = generate_and_store_cs(sprinter, WOMAN_PROMPT, sobel_pil, 1,
                                                batch_size=1, cn_scale=args.cn_scale)
         y_f = yf_imgs[0]
         y_f.save(os.path.join(out, "y_f.png"))
-        scribble = extract_scribble_hed(y_f)
-        source_img = y_f
+        x_f = extract_scribble_hed(y_f)
+        x_f.save(os.path.join(out, "x_f.png"))
         groups = [("Cond", NEUTRAL_PROMPT, n_cond)]
         with torch.no_grad():
-            cond_imgs, _ = generate_and_store_cs(sprinter, NEUTRAL_PROMPT, scribble, n_cond,
+            cond_imgs, _ = generate_and_store_cs(sprinter, NEUTRAL_PROMPT, x_f, n_cond,
                                                  batch_size=2, cn_scale=args.cn_scale)
         images = {"Cond": [np.array(im) for im in cond_imgs]}
-        all_embs = clip_of(cond_imgs)
+        all_embs = clip_of(cond_imgs)                      # CLIP of the FEMALE target set
         y_f_clip = clip_of([y_f])
-        y_star = y_f_clip.clone()
-        meta = {"mode": "oracle_clip", "n_cond": n_cond}
+        y_star = all_embs.mean(dim=0, keepdim=True)        # centroid of G (point target)
+        oracle_scribble = x_f            # the oracle floor is L(x_f), not L(x0)
+        meta = {"mode": "m2f_reachable", "n_cond": n_cond,
+                "y_f_to_centroid_dist": float((all_embs.mean(0) - y_f_clip.squeeze(0)).norm())}
 
     write_cache(out, images, source_img, scribble, groups)
     scribble.save(os.path.join(out, "x0.png"))
@@ -215,8 +235,10 @@ def main():
     torch.save({"features": tf.cpu(), "prompts": [MAN_PROMPT, WOMAN_PROMPT]},
                os.path.join(out, "text_features.pt"))
 
-    if args.scenario == "A":
-        _write_oracle(out, sprinter, clip_model, clip_processor, scribble, y_star,
+    if args.scenario == "M2F":
+        # NOTE: oracle_scribble is x_f (the female solution), NOT `scribble` (= x0,
+        # the male start). Passing `scribble` here would report the start as the floor.
+        _write_oracle(out, sprinter, clip_model, clip_processor, oracle_scribble, y_star,
                       args, device, n_oracle)
 
     with open(os.path.join(out, "setup_meta.json"), "w") as f:

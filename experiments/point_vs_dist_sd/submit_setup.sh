@@ -8,9 +8,9 @@
 #SBATCH --mem=48G
 #SBATCH --partition=salmon
 
-# Usage: sbatch submit_setup.sh SCENARIO       (SCENARIO in {A, B}; SMOKE=1 for the tiny build)
+# Usage: sbatch submit_setup.sh SCENARIO       (SCENARIO in {M2F, B}; SMOKE=1 for the tiny build)
 # Builds the shared cache all arms of that scenario read (byte-identical x0 / y* / G).
-SCENARIO=${1:?"SCENARIO required: A or B"}
+SCENARIO=${1:?"SCENARIO required: M2F or B"}
 export PATH="/usr/local/spack/opt/spack/linux-debian12-x86_64/gcc-12.2.0/miniconda3-24.3.0-iqeknetqo7ngpr57d6gmu3dg4rzlcgk6/bin:$PATH"
 source /usr/local/spack/opt/spack/linux-debian12-x86_64/gcc-12.2.0/miniconda3-24.3.0-iqeknetqo7ngpr57d6gmu3dg4rzlcgk6/etc/profile.d/conda.sh
 conda activate /sci/labs/orzuk/shaulytolk/conditional-matching-paper/scribble_env
@@ -40,7 +40,7 @@ echo "disk: $CDM ${FREE_MB} MB free; \$HOME ${HOME_FREE_MB} MB free"
 # -----------------------------------------------------------------------------
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 cd /sci/labs/orzuk/shaulytolk/cdm-perf/experiments/point_vs_dist_sd
-# ORACLE_ONLY=1 recomputes ONLY cache/A/oracle.pt from the existing cache (safe to run
+# ORACLE_ONLY=1 recomputes ONLY cache/M2F/oracle.pt from the existing cache (safe to run
 # after arms have already used that cache; nothing else is rewritten).
 python setup_targets.py --scenario "$SCENARIO" ${SMOKE:+--smoke} ${ORACLE_ONLY:+--oracle_only}
 echo "exit: $?"

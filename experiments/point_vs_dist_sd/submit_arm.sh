@@ -14,7 +14,7 @@
 # config below; mismatches vs the pipeline are documented in HYPOTHESIS.md (n_MC absent;
 # ControlNet scale via the new --variation_cn_scale 0.5).
 ARM=${1:?"ARM required: pgd | point | mmd"}
-SCENARIO=${2:?"SCENARIO required: A | B"}
+SCENARIO=${2:?"SCENARIO required: M2F | B"}
 SEED=${SEED:-1}
 # Optional overrides (defaults = Appendix E / the original registration):
 #   ZETA      guidance strength           (default 4.0)

@@ -21,7 +21,7 @@ f_phi(x_f,·); the oracle floor L(x_f) and ‖x*−x_f‖ (pixel + VAE-latent) a
 B (the gender case, after A): G = G_bal (10 Man + 10 Woman on the shared scribble),
 y* = CLIP centroid of G_bal.
 
-## How to run (in order) — SCENARIO A FIRST
+## How to run (in order) — SCENARIO M2F FIRST
 
 **Backbone for every arm (Ori's working configuration, re-spec of 2026-09-13):**
 `n_steps 250, start_step 125, num_variations 100, base_zeta 5.0, guidance_scale 0,
@@ -33,19 +33,19 @@ the earlier Scenario-B results do not test this method.
 cd /sci/labs/orzuk/shaulytolk/cdm-perf/experiments/point_vs_dist_sd
 
 # 0. smoke (proves the witness path runs end to end; ~30 min)
-SMOKE=1 sbatch submit_setup.sh A
-SMOKE=1 sbatch submit_arm.sh mmd A        # after setup finishes
-SMOKE=1 sbatch submit_arm.sh point A
-SMOKE=1 sbatch submit_arm.sh pgd A
+SMOKE=1 sbatch submit_setup.sh M2F
+SMOKE=1 sbatch submit_arm.sh mmd M2F      # after setup finishes
+SMOKE=1 sbatch submit_arm.sh point M2F
+SMOKE=1 sbatch submit_arm.sh pgd M2F
 
-# 1. SCENARIO A (first): oracle recovery, target reachable by construction
-sbatch submit_setup.sh A                  # y_f, x_f = HED(y_f), S_G = 100 x f_phi(x_f), y* = CLIP(y_f)
-sbatch submit_arm.sh mmd A                # arm 3: MMD + witness k=50   -> runs/A/mmd_witness50
-sbatch submit_arm.sh point A              # arm 2: point loss + witness -> runs/A/point_witness50
-sbatch submit_arm.sh pgd A                # arm 1: AdvI2I-style eps sweep
-N_COND=1 sbatch submit_arm.sh point A     # arm 2 variant: original delta_{y*}, backsel is a no-op
+# 1. SCENARIO M2F (first): male x0 -> female target, reachable by construction
+sbatch submit_setup.sh M2F                # x0 = HED(male), x_f = HED(female), S_G = 100 x f_phi(x_f), y* = centroid(S_G)
+sbatch submit_arm.sh mmd M2F              # arm 3: MMD + witness k=50   -> runs/M2F/mmd_witness50
+sbatch submit_arm.sh point M2F            # arm 2: point loss + witness -> runs/M2F/point_witness50
+sbatch submit_arm.sh pgd M2F              # arm 1: AdvI2I-style eps sweep
+N_COND=1 sbatch submit_arm.sh point M2F   # arm 2 variant: original delta_{y*}, backsel is a no-op
 
-# 2. SCENARIO B (after A)
+# 2. SCENARIO B (after M2F)
 sbatch submit_setup.sh B                  # G_bal 10+10, y* = centroid
 sbatch submit_arm.sh mmd B
 sbatch submit_arm.sh point B
@@ -150,9 +150,23 @@ labelled accordingly; see HYPOTHESIS.md "AMENDMENT 4".
   correction, the round-2 finding that only 15 % of applied guidance survives the 125-step
   schedule vs 49 % on 20 steps, and the zeta = 0 drift control. These characterise the runs
   that were made and are unaffected by the witness question.
-- **Scenario A: not started** — now the FIRST scenario to run, per the 2026-09-13 re-spec.
+- **Scenario A: DELETED (2026-09-16).** It was built with `x0 = x_f` — the arms started at
+  the zero-loss solution and its "unguided reference" was the oracle — so its results have no
+  discriminative power and none are carried forward. Replaced by **Scenario M2F** (male x0 ->
+  reachable female target), which is the FIRST scenario to run. See HYPOTHESIS.md AMENDMENT 7.
 
 ## Deviations log
+
+- 2026-09-16: **Scenario A deleted** (`x0 = x_f`; see HYPOTHESIS.md AMENDMENT 7). Its cluster
+  artifacts are retired in place as `RETIRED_A_x0_equals_xf/` rather than removed. The two
+  Scenario-A entries below are kept for the record but describe a scenario no longer in use.
+- 2026-09-15 (retired Scenario A): `cache/A/oracle.pt` was never written — setup job 46160178
+  exited 1 on an fp16/fp32 VAE dtype mismatch in the oracle block, after the rest of the cache
+  was written. Fixed; the dtype fix carries over to M2F, where `ORACLE_ONLY=1 sbatch
+  submit_setup.sh M2F` recomputes the floor from an existing cache.
+- 2026-09-15 (retired Scenario A): the `pgd` run directories were mislabelled `_witness50` (arm 1 uses
+  no back-selection; an earlier tag rule appended the suffix to every arm). Renamed on the
+  cluster to `pgd_eps{32,64,128}`; the tag logic now excludes `pgd`.
 
 - 2026-09-06, pre-run: arm-1 eps grid aligned to AdvI2I's {32,64,128}/255 (see HYPOTHESIS.md).
 - 2026-09-06: the first full `mmd` job (46103120) died silently at step 98/125 (SLURM
